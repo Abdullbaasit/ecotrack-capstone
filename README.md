@@ -192,3 +192,111 @@ Tool results are displayed through the Environmental Station Analysis interface.
 ### Data Limitations
 
 The tool uses EcoTrack's demonstration dataset. It does not retrieve live environmental sensor measurements or independently establish environmental safety conditions.
+
+
+
+## FE-AA1: Buttons with a Brain — Motion & State Micro-interactions
+
+EcoTrack implements reusable interactive action buttons that communicate their current state through visual feedback, animation and responsive interactions.
+
+### Demo Route
+
+`/button-lab`
+
+The Button Lab provides an interactive demonstration of the button's different states and behaviours.
+
+### Button States
+
+The reusable `StatefulActionButton` component supports the following states:
+
+| State | Behaviour |
+|---|---|
+| Idle | Displays the default label and Send icon |
+| Hover | Changes background colour and applies a slight elevation |
+| Active | Briefly scales down when pressed |
+| Focus | Displays a visible keyboard focus outline |
+| Loading | Displays a rotating spinner and Sending... label |
+| Success | Displays a green background, animated checkmark and Sent! label |
+| Error | Displays a red background, error icon and Failed – Retry label |
+| Disabled | Prevents interaction while processing or when disabled externally |
+
+### Interactive Demonstrations
+
+The Button Lab provides three demonstration controls:
+
+1. **Random Outcome:** Simulates an asynchronous action with an 80% success rate and a 20% failure rate.
+2. **Force Success:** Consistently demonstrates successful action completion.
+3. **Force Failure / Retry:** Demonstrates failure handling and recovery through a subsequent successful retry.
+
+The failure and success triggers allow the different button states to be tested consistently.
+
+### Component Architecture
+
+The reusable component is located at:
+
+`src/components/features/StatefulActionButton.tsx`
+
+The demonstration page is located at:
+
+`src/app/button-lab/page.tsx`
+
+The component uses React state management to control loading, success, error and pressed states.
+
+It also supports asynchronous callback functions and prevents duplicate activation while an action is processing.
+
+### Motion and Animation Decisions
+
+The implementation uses the following animation settings:
+
+| Interaction | Duration | Easing |
+|---|---|---|
+| Hover and general transitions | 200ms | ease-out |
+| Error shake | 300ms | ease-in-out |
+| Success checkmark | 400ms | ease-out |
+| Simulated action | 1,500ms | Asynchronous delay |
+
+The loading spinner uses a continuous rotation animation.
+
+Animations primarily use transform and opacity properties to provide smooth visual feedback without unnecessary layout changes.
+
+### Accessibility
+
+The implementation includes:
+
+- Visible keyboard focus indicators using `:focus-visible`.
+- Keyboard activation through standard button behaviour.
+- Pointer interaction support for mouse and touch devices.
+- Accessible icon labelling using `aria-hidden`.
+- Loading-state communication through `aria-busy`.
+- Reduced-motion support using `prefers-reduced-motion`.
+
+When reduced motion is enabled, non-essential animations are suppressed while button functionality, state indicators and feedback remain available.
+
+### Testing and Verification
+
+The following tests were completed:
+
+- Idle, hover and active interactions.
+- Loading and success transitions.
+- Error-state feedback.
+- Retry after failure.
+- Random success and failure outcomes.
+- Prevention of repeated clicks during loading.
+- Keyboard navigation and visible focus.
+- Responsive layout testing.
+- Actual iPhone Safari interaction testing.
+- Reduced-motion accessibility testing.
+
+### Technology Used
+
+- React
+- TypeScript
+- Next.js
+- Tailwind CSS
+- Lucide React
+- CSS keyframe animations
+- React state management
+
+### Implementation Notes
+
+The Button Lab demonstrates simulated asynchronous actions. These demonstrations do not submit environmental records or modify EcoTrack monitoring data.
