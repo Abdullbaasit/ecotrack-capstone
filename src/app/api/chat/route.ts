@@ -5,6 +5,10 @@ import { stations, alerts } from '@/data/environment';
 function getEnvironmentalResponse(question: string): string {
   const query = question.toLowerCase().trim();
 
+  if (stations.length === 0) {
+    return 'Environmental station data is temporarily unavailable. Please try again later.';
+  }
+
   // ==========================================
   // 1. CALCULATED ENVIRONMENTAL STATISTICS
   // ==========================================
@@ -248,6 +252,10 @@ These are demonstration readings, not live weather observations.`;
   // ==========================================
 
   if (/alert|warning|risk/.test(query)) {
+    if (alerts.length === 0) {
+      return 'There are currently no environmental alerts in the demonstration dataset. Check back later for updates.';
+    }
+
     return `Here is the environmental alert summary.
 
 EcoTrack currently contains ${alerts.length} demonstration alerts.
@@ -321,53 +329,134 @@ Note: I use predefined responses from EcoTrack's demonstration dataset. I do not
 // 11. API POST ROUTE AND STREAMING
 // ==========================================
 
-export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const question = body.question;
+// A lightweight in-memory guard for this demo deployment.
+// For multi-instance production hosting, replace this with a shared store (e.g. Redis).
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const requestLog = new Map<string, number[]>();
 
-    if (
-      typeof question !== 'string' ||
-      !question.trim() ||
-      question.length > 1000
-    ) {
-      return Response.json(
-        {
-          error:
-            'Please enter a valid question (maximum 1000 characters).',
-        },
-        { status: 400 }
+function isRateLimited(request: NextRequest): boolean {
+  const forwardedFor = request.headers.get('x-forwarded-for');
+  const clientKey = forwardedFor?.split(',')[0]?.trim() || 'local-client';
+  const now = Date.now();
+
+  if (requestLog.size > 1000) {
+    for (const [key, timestamps] of requestLog.entries()) {
+      const active = timestamps.filter(
+        timestamp => now - timestamp < RATE_LIMIT_WINDOW_MS,
       );
+      if (active.length === 0) requestLog.delete(key);
+      else requestLog.set(key, active);
     }
+  }
 
+  const recentRequests = (requestLog.get(clientKey) ?? []).filter(
+    timestamp => now - timestamp < RATE_LIMIT_WINDOW_MS,
+  );
+
+  if (recentRequests.length >= RATE_LIMIT_MAX_REQUESTS) {
+    requestLog.set(clientKey, recentRequests);
+    return true;
+  }
+
+  recentRequests.push(now);
+  requestLog.set(clientKey, recentRequests);
+  return false;
+}
+
+// ==========================================
+// POST /api/chat
+// ==========================================
+
+export async function POST(request: NextRequest) {
+  if (isRateLimited(request)) {
+    return Response.json(
+      { error: 'Too many requests. Please wait a minute before trying again.' },
+      {
+        status: 429,
+        headers: { 'Retry-After': '60' },
+      },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json(
+      { error: 'The request body must contain valid JSON.' },
+      { status: 400 },
+    );
+  }
+
+  const question =
+    body && typeof body === 'object' && 'question' in body
+      ? (body as { question?: unknown }).question
+      : undefined;
+
+  if (typeof question !== 'string' || !question.trim()) {
+    return Response.json(
+      { error: 'Please enter a question before sending.' },
+      { status: 400 },
+    );
+  }
+
+  if (question.length > 1000) {
+    return Response.json(
+      { error: 'Your question must be 1,000 characters or fewer.' },
+      { status: 413 },
+    );
+  }
+
+  try {
     const answer = getEnvironmentalResponse(question.trim());
     const encoder = new TextEncoder();
+    let cancelled = false;
+    // Development-only deterministic FE-08 test: fail after several chunks.
+    const simulateMidStreamFailure =
+      process.env.NODE_ENV !== 'production' &&
+      request.headers.get('x-ecotrack-test-failure') === 'mid-stream';
 
-    const stream = new ReadableStream({
+    const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
-          const chunkSize = 12;
+          const chunkSize = 8;
 
-          for (let i = 0; i < answer.length; i += chunkSize) {
-            if (request.signal.aborted) break;
+          let chunkNumber = 0;
+          for (let index = 0; index < answer.length; index += chunkSize) {
+            if (cancelled || request.signal.aborted) return;
 
             controller.enqueue(
-              encoder.encode(answer.slice(i, i + chunkSize))
+              encoder.encode(answer.slice(index, index + chunkSize)),
             );
+            chunkNumber += 1;
 
-            await new Promise(resolve => setTimeout(resolve, 20));
+            // Fail after 6 chunks so the client has received visible partial text.
+            if (simulateMidStreamFailure && chunkNumber === 6) {
+              await new Promise(resolve => setTimeout(resolve, 100));
+              if (!cancelled) {
+                controller.error(new Error('FE-08 test: simulated mid-stream failure.'));
+              }
+              return;
+            }
+
+            await new Promise(resolve => setTimeout(resolve, 150));
           }
 
-          controller.close();
+          if (!cancelled) controller.close();
         } catch {
-          controller.error(
-            new Error('Unable to stream response.')
-          );
+          if (!cancelled) {
+            controller.error(new Error('Unable to stream response.'));
+          }
         }
+      },
+      cancel() {
+        cancelled = true;
       },
     });
 
     return new Response(stream, {
+      status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -376,8 +465,8 @@ export async function POST(request: NextRequest) {
     });
   } catch {
     return Response.json(
-      { error: 'Unable to process your request.' },
-      { status: 500 }
+      { error: 'Unable to process your request. Please try again.' },
+      { status: 500 },
     );
   }
 }
